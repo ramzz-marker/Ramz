@@ -1,76 +1,212 @@
-const $=id=>document.getElementById(id);
 
-const ipInput=$('ip'), lookupBtn=$('lookup'), result=$('result');
+const $ = (id) => document.getElementById(id);
 
-function setLookupStatus(msg,type=''){ $('lookupstatus').textContent=msg;
- $('lookupdot').className='dot '+type;
- }
-function validIPv4(s){const p=s.split('.');
-return p.length===4&&p.every(x=>/^\d{1,3}$/.test(x)&&Number(x)>=0&&Number(x)<=255)}
-function validIPv6(s){return s.includes(':')&&/^[0-9a-f:]+$/i.test(s)&&s.length<=45}
-lookupBtn.addEventListener('click',async()=>{
- const ip=ipInput.value.trim();
+const ipInput = $("ip");
+const lookupBtn = $("lookup");
+const result = $("result");
 
- if(!validIPv4(ip)&&!validIPv6(ip)){setLookupStatus('Masukkan alamat IPv4 atau IPv6 yang valid.','red');
-return}
- lookupBtn.disabled=true;
-lookupBtn.textContent='SEARCHING…';
-setLookupStatus('Mengambil informasi IP…');
-result.classList.remove('show');
+// Status lookup
+function setLookupStatus(message, type = "") {
+    $("lookupstatus").textContent = message;
+    $("lookupdot").className = "dot " + type;
+}
 
- try{
-  const res=await fetch('https://ipwho.is/'+encodeURIComponent(ip));
+// Validasi IP
+function isValidIP(ip) {
+    const ipv4 = ip.split(".");
 
-  if(!res.ok)throw new Error('Layanan lookup tidak merespons.');
+    if (
+        ipv4.length === 4 &&
+        ipv4.every(part =>
+            /^\d{1,3}$/.test(part) &&
+            Number(part) >= 0 &&
+            Number(part) <= 255
+        )
+    ) return true;
 
-  const d=await res.json();
-if(!d.success)throw new Error(d.message||'IP tidak dapat ditemukan.');
+    return ip.includes(":") &&
+        /^[0-9a-f:]+$/i.test(ip) &&
+        ip.length <= 45;
+}
 
-  $('r-ip').textContent=d.ip||ip;
-$('r-country').textContent=[d.country,d.country_code].filter(Boolean).join(' · ')||'—';
+// Request dengan timeout
+async function fetchIP(url) {
+    const controller = new AbortController();
+    const timeout = setTimeout(
+        () => controller.abort(),
+        8000
+    );
 
-  $('r-city').textContent=[d.city,d.region].filter(Boolean).join(', ')||'—';
-$('r-isp').textContent=d.connection?.isp||d.connection?.org||'—';
+    try {
+        const response = await fetch(url, {
+            signal: controller.signal
+        });
 
-  $('r-time').textContent=d.timezone?.id||'—';
-$('r-coord').textContent=(d.latitude!=null&&d.longitude!=null)?d.latitude+', '+d.longitude:'—';
+        if (!response.ok) {
+            throw new Error("API unavailable");
+        }
 
-  $('target').textContent=d.country||'Tidak diketahui';
-result.classList.add('show');
-setLookupStatus('Lookup berhasil. Lokasi bersifat perkiraan.','green');
+        return await response.json();
+    } finally {
+        clearTimeout(timeout);
+    }
+}
 
- }
-catch(e){setLookupStatus(e.message||'Lookup gagal. Coba lagi.','red')}
- finally{lookupBtn.disabled=false;
-lookupBtn.textContent='SEND IP ↗'}
+// Provider pertama dan fallback kedua
+async function getIPInfo(ip) {
+    try {
+        const data = await fetchIP(
+            "https://ipwho.is/" + encodeURIComponent(ip)
+        );
+
+        if (!data.success) throw new Error("Lookup failed");
+
+        return {
+            ip: data.ip,
+            country: data.country,
+            city: data.city,
+            region: data.region,
+            isp: data.connection?.isp || data.connection?.org,
+            timezone: data.timezone?.id,
+            latitude: data.latitude,
+            longitude: data.longitude
+        };
+
+    } catch (firstError) {
+        const data = await fetchIP(
+            "https://ipapi.co/" + encodeURIComponent(ip) + "/json/"
+        );
+
+        if (data.error) {
+            throw new Error(data.reason || "IP tidak ditemukan");
+        }
+
+        return {
+            ip: data.ip,
+            country: data.country_name,
+            city: data.city,
+            region: data.region,
+            isp: data.org,
+            timezone: data.timezone,
+            latitude: data.latitude,
+            longitude: data.longitude
+        };
+    }
+}
+
+// IP Lookup
+lookupBtn.addEventListener("click", async () => {
+    const ip = ipInput.value.trim();
+
+    if (!isValidIP(ip)) {
+        setLookupStatus(
+            "Masukkan alamat IPv4 atau IPv6 yang valid.",
+            "red"
+        );
+        return;
+    }
+
+    lookupBtn.disabled = true;
+    lookupBtn.textContent = "SEARCHING...";
+    result.classList.remove("show");
+
+    setLookupStatus("Mencari informasi IP...");
+
+    try {
+        const data = await getIPInfo(ip);
+
+        $("r-ip").textContent = data.ip || ip;
+
+        $("r-country").textContent =
+            data.country || "Unknown";
+
+        $("r-city").textContent =
+            [data.city, data.region]
+                .filter(Boolean)
+                .join(", ") || "Unknown";
+
+        $("r-isp").textContent =
+            data.isp || "Unknown";
+
+        $("r-time").textContent =
+            data.timezone || "Unknown";
+
+        $("r-coord").textContent =
+            data.latitude != null &&
+            data.longitude != null
+                ? `${data.latitude}, ${data.longitude}`
+                : "Unknown";
+
+        $("target").textContent =
+            data.country || "Unknown";
+
+        result.classList.add("show");
+
+        setLookupStatus(
+            "IP berhasil ditemukan. Lokasi bersifat perkiraan.",
+            "green"
+        );
+
+    } catch (error) {
+        setLookupStatus(
+            "Kedua layanan gagal. Periksa koneksi internet dan coba lagi.",
+            "red"
+        );
+
+    } finally {
+        lookupBtn.disabled = false;
+        lookupBtn.textContent = "SEND IP ↗";
+    }
 });
 
-ipInput.addEventListener('keydown',e=>{if(e.key==='Enter')lookupBtn.click()});
-
-let connected=false,started=0,timer=null;
-
-function duration(){const n=Math.floor((Date.now()-started)/1000),h=String(Math.floor(n/3600)).padStart(2,'0'),m=String(Math.floor(n%3600/60)).padStart(2,'0'),s=String(n%60).padStart(2,'0');
-$('duration').textContent=`${h}:${m}:${s}`}
-$('connect').addEventListener('click',()=>{
- if(!connected){alert('Proxy belum dikonfigurasi. Tombol ini tidak dapat mengaktifkan DataImpulse dari HTML statis. Deploy backend yang mendukung outbound proxy terlebih dahulu.');
-return}
- connected=false;
-clearInterval(timer);
-$('power').classList.remove('active');
-$('connTitle').textContent='DISCONNECTED';
-$('connDesc').textContent='Sesi dihentikan.';
-$('connect').textContent='CONNECT';
-$('connect').className='secondary';
-
+ipInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+        lookupBtn.click();
+    }
 });
 
-$('openurl').addEventListener('click',()=>{
- let u=$('url').value.trim();
-if(!u)return;
-if(!/^https?:\/\//i.test(u))u='https://'+u;
+// Power icon SVG
+$("power").innerHTML = `
+<svg width="48" height="48" viewBox="0 0 48 48"
+     fill="none" stroke="currentColor"
+     stroke-width="3.5" stroke-linecap="round">
+    <path d="M24 5V23"/>
+    <path d="M12 12a18 18 0 1 0 24 0"/>
+</svg>
+`;
 
- try{const parsed=new URL(u);
-if(!['http:','https:'].includes(parsed.protocol))throw 0;
-window.open(parsed.href,'_blank','noopener,noreferrer')}
-catch(e){alert('Alamat URL tidak valid.')}
+// Connection placeholder
+$("connect").addEventListener("click", () => {
+    alert(
+        "DataImpulse belum terhubung. " +
+        "Backend proxy diperlukan untuk mengaktifkan koneksi."
+    );
+});
+
+// Browser URL launcher
+$("openurl").addEventListener("click", () => {
+    let url = $("url").value.trim();
+
+    if (!url) return;
+
+    if (!/^https?:\/\//i.test(url)) {
+        url = "https://" + url;
+    }
+
+    try {
+        const parsed = new URL(url);
+
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+            throw new Error("Invalid URL");
+        }
+
+        window.open(
+            parsed.href,
+            "_blank",
+            "noopener,noreferrer"
+        );
+
+    } catch {
+        alert("Alamat website tidak valid.");
+    }
 });
