@@ -13,8 +13,8 @@ module.exports = async function handler(req, res) {
         });
     }
 
-    const username = process.env.8c9540c775b2c6b3a50e;
-    const password = process.env.89e868b8c96df5dd;
+    const username = process.env.DI_PROXY_USERNAME;
+    const password = process.env.DI_PROXY_PASSWORD;
 
     if (!username || !password) {
         return res.status(503).json({
